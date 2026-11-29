@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0d12">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>领取 Bot Token · ErisPulse Matrix Meta Bot</title>
+  <link rel="stylesheet" href="claim.css">
+  <script src="claim.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <main id="main" class="card">
+    <header class="masthead">
+      <h1>领取 Bot Token</h1>
+      <p class="lede">这是一次性凭据交付页。Token 只显示一次，不会进入聊天记录。</p>
+    </header>
+
+    <p id="status" class="status" role="status" aria-live="polite">正在检查领取链接…</p>
+
+    <aside id="warning" class="callout" role="note">
+      <strong>只在可信设备上领取。</strong>
+      领取链接等同于密码；关闭页面后 Token 不会再次显示。
+    </aside>
+
+    <button id="claim" class="button primary" type="button" disabled aria-describedby="warning status">
+      领取 Token
+    </button>
+
+    <noscript>
+      <p class="callout danger">此页面需要 JavaScript 才能领取 Token。请启用 JavaScript 后重新打开链接。</p>
+    </noscript>
+
+    <section id="result" class="result" hidden aria-labelledby="result-title">
+      <div class="result-heading">
+        <h2 id="result-title" tabindex="-1">领取成功</h2>
+        <p>请立即保存以下信息。Token 不会再次显示。</p>
+      </div>
+
+      <div class="field">
+        <label class="label" for="project">项目</label>
+        <input id="project" name="project" readonly autocomplete="off" spellcheck="false" translate="no">
+      </div>
+
+      <div class="field">
+        <label class="label" for="user_id">Bot MXID</label>
+        <input id="user_id" name="user_id" readonly autocomplete="off" spellcheck="false" translate="no">
+      </div>
+
+      <div class="field">
+        <label class="label" for="homeserver">Homeserver</label>
+        <input id="homeserver" name="homeserver" readonly autocomplete="off" spellcheck="false" translate="no">
+      </div>
+
+      <div class="field">
+        <label class="label" for="device_id">设备 ID</label>
+        <input id="device_id" name="device_id" readonly autocomplete="off" spellcheck="false" translate="no">
+      </div>
+
+      <div class="field">
+        <label class="label" for="access_token">Access Token</label>
+        <div class="row">
+          <input id="access_token" class="mono" name="access_token" type="password" readonly
+                 autocomplete="off" autocapitalize="off" spellcheck="false" translate="no">
+          <button id="toggle-token" class="button secondary" type="button"
+                  aria-controls="access_token" aria-pressed="false">显示</button>
+          <button id="copy-token" class="button secondary" type="button"
+                  aria-label="复制 Access Token">复制 Token</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <span class="label" id="toml-label">MatrixAdapter TOML</span>
+          <button id="copy-toml" class="button secondary" type="button"
+                  aria-label="复制 MatrixAdapter TOML">复制配置</button>
+        </div>
+        <pre id="toml" class="code-block" tabindex="0" aria-labelledby="toml-label" translate="no"></pre>
+      </div>
+
+      <p class="footnote">把 Token 当作密码保存。任何拿到它的人都能控制这个 Bot。</p>
+    </section>
+
+    <footer class="footer">
+      <span>ErisPulse Matrix Meta Bot</span>
+      <span aria-hidden="true">·</span>
+      <span>Licensed under LGPL 3.0 or any later version.</span>
+    </footer>
+  </main>
+
+  <p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>
+</body>
+</html>

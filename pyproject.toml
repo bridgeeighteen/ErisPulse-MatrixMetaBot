@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ErisPulse-MatrixMetaBot"
+dynamic = ["version"]
+description = "为 Matrix 实例准备的 ErisPulse 元机器人模块。"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "LGPL-3.0-or-later"
+license-files = ["LICENSE", "LICENSE-GPL"]
+authors = [{ name = "Mike Wang", email = "diamochang@yeah.net" }]
+maintainers = [{name = "The Bridge Eighteen Community", email = "info@bridge18.qzz.io"}]
+keywords = ["erispulse", "matrix", "botfather", "synapse", "mas", "provisioning"]
+dependencies = [
+    "ErisPulse>=2.10.0",
+    "ErisPulse-MatrixAdapter>=4.6.1",
+    "cryptography>=42",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "ErisPulse-Testing>=1.0.0",
+]
+
+[project.urls]
+Homepage = "https://pypi.org/project/ErisPulse-MatrixMetaBot/"
+
+[project.entry-points."erispulse.module"]
+MatrixMetaBot = "MatrixMetaBot:Main"
+
+[tool.setuptools]
+packages = ["MatrixMetaBot"]
+
+[tool.setuptools.dynamic]
+version = { attr = "MatrixMetaBot.__version__" }
+
+[tool.setuptools.package-data]
+MatrixMetaBot = ["py.typed", "web/*.html", "web/*.css", "web/*.js"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
