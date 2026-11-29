@@ -13,10 +13,11 @@ STATUS_INCOMPLETE = "incomplete"
 
 @dataclass(frozen=True)
 class Requester:
-    """发起项目操作的用户及其框架权限。"""
+    """发起项目操作的用户、框架权限与私聊邀请授权。"""
 
     user_id: str
     is_admin: bool = False
+    invite_granted: bool = False
 
 
 class ProvisionError(Exception):

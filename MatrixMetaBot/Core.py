@@ -107,6 +107,20 @@ class Main(BaseModule):
                 "MatrixMetaBot.public_base_url 未配置；将尝试使用 Router base_url，"
                 "生产环境建议显式配置公开 HTTPS 地址"
             )
+        try:
+            adapter, account_name, _ = self._runtime.matrix_context()
+            accounts = dict(adapter.enabled_accounts or {})
+            account = accounts.get(account_name)
+            if account is not None and not bool(
+                getattr(account, "auto_accept_invites", True)
+            ):
+                self.logger.warning(
+                    "MatrixAdapter 账户 %s 关闭了 auto_accept_invites；"
+                    "元机器人不会接受私聊邀请，用户将无法获得创建权限",
+                    account_name,
+                )
+        except Exception:
+            pass
 
     async def on_unload(self, event: dict):
         if self._runtime is not None:
@@ -159,8 +173,12 @@ class Main(BaseModule):
         except Exception:
             return False
 
-    def _requester(self, event: Event) -> Requester:
-        return Requester(event.get_user_id(), self._is_admin(event))
+    def _requester(self, event: Event, *, invite_granted: bool = False) -> Requester:
+        return Requester(
+            event.get_user_id(),
+            self._is_admin(event),
+            invite_granted,
+        )
 
     async def _reply(self, event: Event, text: str) -> None:
         try:
@@ -234,7 +252,6 @@ class Main(BaseModule):
 
         @self._guarded(
             ["metabot create", "mb create"],
-            master=True,
             private_only=True,
             help="创建项目 Bot 并发送一次性领取链接",
             usage=(
@@ -257,8 +274,11 @@ class Main(BaseModule):
             )
             display_name = " ".join(args).strip()
             creator = owner or event.get_user_id()
+            invite_granted = await self._runtime_required.guard.is_invite_granted(
+                event
+            )
             result = await self._project_service.create(
-                self._requester(event),
+                self._requester(event, invite_granted=invite_granted),
                 CreateProjectRequest(
                     project=project,
                     display_name=display_name,
@@ -362,7 +382,6 @@ class Main(BaseModule):
 
         @self._guarded(
             ["metabot delete", "mb delete"],
-            master=True,
             private_only=True,
             help="停用项目 Bot 并删除项目记录",
             usage="/metabot delete <项目>",
@@ -373,16 +392,35 @@ class Main(BaseModule):
                 raise ProvisionError("missing project", code="invalid_project")
             requester = self._requester(event)
             record = await self._project_service.get_project(requester, args[0])
-            confirmed = await event.confirm(
-                self._t(
-                    "delete_confirm",
-                    project=record.project,
-                    user_id=record.user_id,
-                )
-            )
-            if not confirmed:
-                await self._reply(event, self._t("cancelled"))
-                return
+            if (
+                self._project_service.delete_confirmations(requester, record)
+                > 1
+            ):
+                prompts = [
+                    self._t(
+                        "delete_confirm_admin",
+                        project=record.project,
+                        user_id=record.user_id,
+                        creator=record.creator,
+                    ),
+                    self._t(
+                        "delete_confirm_second",
+                        project=record.project,
+                        user_id=record.user_id,
+                    ),
+                ]
+            else:
+                prompts = [
+                    self._t(
+                        "delete_confirm",
+                        project=record.project,
+                        user_id=record.user_id,
+                    )
+                ]
+            for prompt in prompts:
+                if not await event.confirm(prompt):
+                    await self._reply(event, self._t("cancelled"))
+                    return
             record = await self._project_service.delete(requester, record.project)
             await self._reply(event, self._t("deleted", project=record.project))
 

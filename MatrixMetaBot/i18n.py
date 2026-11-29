@@ -24,7 +24,8 @@ class Messages(BaseI18n):
             "/metabot issue <project> | revoke <project> | delete <project>\n"
             "/metabot rename <project> <name> | avatar <project> <MXC|URL>\n"
             "/metabot transfer <project> <MXID> | audit [n]\n"
-            "Management commands only work in private chat."
+            "Management commands only work in private chat. "
+            "Invite me to a private chat; once I accept, you can create your own bots."
         ),
         zh_CN=(
             "MatrixMetaBot 命令：\n"
@@ -35,6 +36,7 @@ class Messages(BaseI18n):
             "/metabot rename <项目> <显示名> | avatar <项目> <MXC|URL>\n"
             "/metabot transfer <项目> <MXID> | audit [条数]\n"
             "创建/变更/删除类命令只能在私聊中使用。"
+            "私聊邀请我并等我接受后，你就可以创建自己的机器人。"
         ),
         en=(
             "MatrixMetaBot commands:\n"
@@ -44,7 +46,8 @@ class Messages(BaseI18n):
             "/metabot issue <project> | revoke <project> | delete <project>\n"
             "/metabot rename <project> <name> | avatar <project> <MXC|URL>\n"
             "/metabot transfer <project> <MXID> | audit [n]\n"
-            "Management commands only work in private chat."
+            "Management commands only work in private chat. "
+            "Invite me to a private chat; once I accept, you can create your own bots."
         ),
     )
     only_matrix = key(
@@ -71,6 +74,25 @@ class Messages(BaseI18n):
         default="This operation requires the framework master.",
         zh_CN="此操作仅框架主人可用。",
         en="This operation requires the framework master.",
+    )
+    invite_required = key(
+        default=(
+            "Creating a bot requires an accepted private chat invite. "
+            "Invite me to a private chat first; a chat that I created does not grant this permission."
+        ),
+        zh_CN=(
+            "创建机器人需要先私聊邀请元机器人并等待我接受。"
+            "由我主动创建的私聊不会授予创建权限。"
+        ),
+        en=(
+            "Creating a bot requires an accepted private chat invite. "
+            "Invite me to a private chat first; a chat that I created does not grant this permission."
+        ),
+    )
+    owner_flag_admin_only = key(
+        default="Only the framework master can assign a project to another owner.",
+        zh_CN="只有框架主人可以使用 --owner 指定其他所有者。",
+        en="Only the framework master can assign a project to another owner.",
     )
     project_exists = key(
         default="Project {project} already exists. Use /metabot issue {project} to retry provisioning.",
@@ -156,18 +178,18 @@ class Messages(BaseI18n):
         default=(
             "🎉 The bot for project {project} has been created!\n"
             "I am {user_id} and I have invited you to this private chat.\n"
-            "The administrator will send the one-time token claim link separately. "
+            "The meta-bot will send the one-time token claim link separately. "
             "I will stay offline until then."
         ),
         zh_CN=(
             "🎉 项目 {project} 的机器人已创建成功！\n"
             "我是 {user_id}，已经邀请你加入这个私聊。\n"
-            "管理员会另外发送一次性 Token 领取链接；在这之前我会保持离线。"
+            "元机器人会另外发送一次性 Token 领取链接；在这之前我会保持离线。"
         ),
         en=(
             "🎉 The bot for project {project} has been created!\n"
             "I am {user_id} and I have invited you to this private chat.\n"
-            "The administrator will send the one-time token claim link separately. "
+            "The meta-bot will send the one-time token claim link separately. "
             "I will stay offline until then."
         ),
     )
@@ -440,6 +462,34 @@ class Messages(BaseI18n):
         default="Delete project {project} and deactivate {user_id}? This cannot be undone from the bot.",
         zh_CN="确认删除项目 {project} 并停用 {user_id}？此操作无法在 Bot 内撤销。",
         en="Delete project {project} and deactivate {user_id}? This cannot be undone from the bot.",
+    )
+    delete_confirm_admin = key(
+        default=(
+            "Project {project} belongs to {creator}, not you. "
+            "Delete it and deactivate {user_id}? You will be asked once more."
+        ),
+        zh_CN=(
+            "项目 {project} 属于 {creator}，不是你。"
+            "确认删除并停用 {user_id}？稍后还需要第二次确认。"
+        ),
+        en=(
+            "Project {project} belongs to {creator}, not you. "
+            "Delete it and deactivate {user_id}? You will be asked once more."
+        ),
+    )
+    delete_confirm_second = key(
+        default=(
+            "Final confirmation: permanently delete project {project} and "
+            "deactivate {user_id}? This cannot be undone."
+        ),
+        zh_CN=(
+            "第二次确认：确定永久删除项目 {project} 并停用 {user_id}？"
+            "此操作无法撤销。"
+        ),
+        en=(
+            "Final confirmation: permanently delete project {project} and "
+            "deactivate {user_id}? This cannot be undone."
+        ),
     )
     revoke_confirm = key(
         default="Revoke the current token for {project}? The project bot will stop working until you issue a new token.",

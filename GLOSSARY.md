@@ -6,8 +6,9 @@
 
 - **Project**：一个可独立管理的 Matrix Bot 项目。项目名是用户可见的稳定标识，规范化后只含 `a-z`、`0-9`、`_`、`-`。
 - **Project Bot**：属于某个 Project 的独立 Matrix 账号。Project 的隔离依赖独立账号，而不是房间级 scope。
-- **Project Owner**：Project 的归属用户。除框架主人外，只有 Owner 能管理自己的 Project。
-- **Framework Master**：ErisPulse 框架主人。可以创建、删除、转移 Project，并查看全部审计记录。
+- **Project Owner**：Project 的归属用户。除框架主人外，只有 Owner 能修改、删除自己的 Project。
+- **Framework Master**：ErisPulse 框架主人。可以管理任意 Project、转移 Project，并查看全部审计记录；删除不属于自己的 Project 需要两次确认。
+- **Invite Grant**：用户创建私聊并邀请元机器人，元机器人接受邀请（join）后，该私聊创建者获得的项目创建授权。只对私聊创建者有效；元机器人主动创建并邀请用户的私聊不产生 Invite Grant。
 - **Provisioning Backend**：创建/停用 Project Bot、签发/吊销 Token 的后端。当前有两种实现：Synapse Admin API 与 MAS Admin API。
 - **Claim**：一次待领取的 Token 交付记录。包含加密 Token、过期时间、领取码哈希和所属 Project。
 - **Claim Code**：一次性 bearer code。只存 SHA-256 哈希；放在领取链接的 URL fragment 中，不进入服务器访问日志。
@@ -24,15 +25,15 @@
 - **Delivery Store**：`ClaimDelivery` 需要的最小持久化接口：`get_room` / `save_room` / `delete_room` / `append_audit`。`ClaimRepository` 在结构上满足它。
 - **Claim Repository**（`ClaimRepository.py`）：Project/Claim/Control Room/审计持久化。拥有 key 布局与事务，向 Provisioner 暴露 `save_issued_claim`、`consume_claim`、`clear_claim` 等领域操作。
 - **Audit Log**（`AuditLog.py`）：审计记录的独立存储 seam。每条记录写独立 key，读取时按 key 顺序返回并裁剪到 200 条；追加不经过读-改-写，因此并发不会丢记录。
-- **Private Chat Guard**（`security.py`）：敏感命令的私聊判断。通过 `MembershipSource` 读取 Matrix C-S 房间成员，只计 join/invite，要求成员恰好是元机器人和发送者；无法确认时失败关闭。
+- **Private Chat Guard**（`security.py`）：敏感命令的私聊判断与 Invite Grant 校验。通过 `MembershipSource` 读取 Matrix C-S 房间成员，要求已加入成员恰好是元机器人和发送者，且没有第三方已加入或待加入（`invite` / `knock`）；Invite Grant 还要求房间创建者（`m.room.create` 的 sender）就是命令发送者。无法确认时失败关闭。
 - **Error Boundary**（`errors.py`）：把稳定的领域错误码与参数映射为当前语言的用户文案。领域模块不直接写用户文案。
 - **Error Code**：机器可读的稳定错误标识（如 `project_exists`、`backend_unavailable`）。新增错误时先定义 code 和 params，再在 `i18n.Messages` 中补文案。
 - **Provisioner**（`Provisioner.py`）：与后端无关的 Project 生命周期原语：创建、签发、领取、吊销、转移、清理、资料与审计。
 - **Create Project Flow**（`CreateProjectFlow.py`）：一个 `/metabot create` 的完整用例：preflight、创建、祝贺、自动加入房间处理和 Claim Link 投递，返回 `CreateProjectResult`。
-- **Project Service**（`ProjectService.py`）：授权后的项目接口。命令层把 `Requester` 交给它；create 再交给 CreateProjectFlow。
+- **Project Service**（`ProjectService.py`）：授权后的项目接口。命令层把 `Requester` 交给它；create 检查 `invite_granted` 后交给 CreateProjectFlow，delete 提供“确认一次/两次”的归属策略。
 - **Runtime**（`Runtime.py`）：运行时 composition root。持有一个 ProvisioningPolicy 快照、backend/vault/HTTP 缓存、Provisioner、ProjectService、CreateProjectFlow、ClaimDelivery、ClaimWeb 与 PrivateChatGuard，并提供 start/refresh/close 与 cleanup loop。
 - **Provisioning Policy**（`ProvisioningPolicy.py`）：配置的类型化只读快照。集中默认值、范围收敛、名称规范化和后端签名；其他模块不再散落读取 `value(cfg, ...)`。
-- **Requester**：发起项目操作的用户与框架权限（`user_id` + `is_admin`）。它不是 Matrix 事件，而是服务层的值对象。
+- **Requester**：发起项目操作的用户、框架权限与 Invite Grant（`user_id` + `is_admin` + `invite_granted`）。它不是 Matrix 事件，而是服务层的值对象。
 - **Direct Room**（`DirectRoom.py`）：私聊房间策略：共享 createRoom body、邀请和发送。`AdapterRoomGateway` 走元机器人 adapter，`TokenRoomGateway` 走 Bot Token。
 - **Provisioning Backend Adapter**（`Backends.py`）：`ProvisionBackend` 协议的两个实现。命令层和 Provisioner 不直接依赖 Synapse/MAS 的 HTTP 细节；临时凭证通过 `temporary_credentials` context manager 配对。
 - **Command Boundary**（`Core._guarded`）：所有 `/metabot` 命令共用的平台检查、PrivateChatGuard、模块加载检查和异常回复边界。

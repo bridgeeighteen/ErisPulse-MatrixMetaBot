@@ -111,6 +111,11 @@ def make_service():
 
 
 ALICE = Requester("@alice:example.org", False)
+INVITED_ALICE = Requester(
+    "@alice:example.org",
+    False,
+    invite_granted=True,
+)
 BOB = Requester("@bob:example.org", False)
 ADMIN = Requester("@admin:example.org", True)
 
@@ -176,16 +181,98 @@ class ProjectServiceTests(unittest.IsolatedAsyncioTestCase):
         await service.issue(ADMIN, "news")
         self.assertIn(("issue", "news", "@admin:example.org"), provisioner.calls)
 
-    async def test_admin_required_for_privileged_operations(self):
+    async def test_invited_non_admin_can_create_own_project(self):
         service, provisioner = make_service()
 
-        operations = [
-            lambda: service.create(
+        await service.create(
+            INVITED_ALICE,
+            CreateProjectRequest("new", "New", "@alice:example.org"),
+            SimpleNamespace(user_id="@alice:example.org"),
+        )
+
+        request, target, actor = provisioner.create_flow.calls[0]
+        self.assertEqual(request.creator, "@alice:example.org")
+        self.assertEqual(target.user_id, "@alice:example.org")
+        self.assertEqual(actor, "@alice:example.org")
+
+    async def test_non_admin_create_requires_invite_grant(self):
+        service, provisioner = make_service()
+
+        with self.assertRaises(ProvisionError) as ctx:
+            await service.create(
                 ALICE,
                 CreateProjectRequest("new", "New", "@alice:example.org"),
                 SimpleNamespace(user_id="@alice:example.org"),
+            )
+        self.assertEqual(ctx.exception.code, "invite_required")
+        self.assertEqual(provisioner.create_flow.calls, [])
+
+    async def test_non_admin_cannot_create_for_another_owner(self):
+        service, provisioner = make_service()
+
+        with self.assertRaises(ProvisionError) as ctx:
+            await service.create(
+                INVITED_ALICE,
+                CreateProjectRequest("new", "New", "@bob:example.org"),
+                SimpleNamespace(user_id="@alice:example.org"),
+            )
+        self.assertEqual(ctx.exception.code, "owner_flag_admin_only")
+        self.assertEqual(provisioner.create_flow.calls, [])
+
+    async def test_admin_can_create_for_another_owner_without_invite(self):
+        service, provisioner = make_service()
+
+        await service.create(
+            ADMIN,
+            CreateProjectRequest("new", "New", "@bob:example.org"),
+            SimpleNamespace(user_id="@admin:example.org"),
+        )
+
+        request, target, actor = provisioner.create_flow.calls[0]
+        self.assertEqual(request.creator, "@bob:example.org")
+        self.assertEqual(actor, "@admin:example.org")
+
+    async def test_owner_can_delete_own_project(self):
+        service, provisioner = make_service()
+
+        await service.delete(ALICE, "weather")
+
+        self.assertIn(("delete", "weather", "@alice:example.org"), provisioner.calls)
+
+    async def test_admin_can_delete_any_project(self):
+        service, provisioner = make_service()
+
+        await service.delete(ADMIN, "weather")
+
+        self.assertIn(("delete", "weather", "@admin:example.org"), provisioner.calls)
+
+    async def test_non_owner_cannot_delete(self):
+        service, provisioner = make_service()
+
+        with self.assertRaises(ProvisionError) as ctx:
+            await service.delete(BOB, "weather")
+        self.assertEqual(ctx.exception.code, "project_not_found")
+        self.assertFalse(any(call[0] == "delete" for call in provisioner.calls))
+
+    def test_delete_confirmation_count(self):
+        service, _ = make_service()
+        weather = SimpleNamespace(creator="@alice:example.org")
+        news = SimpleNamespace(creator="@bob:example.org")
+
+        self.assertEqual(ProjectService.delete_confirmations(ALICE, weather), 1)
+        self.assertEqual(ProjectService.delete_confirmations(ADMIN, news), 2)
+        self.assertEqual(
+            ProjectService.delete_confirmations(
+                ADMIN,
+                SimpleNamespace(creator="@admin:example.org"),
             ),
-            lambda: service.delete(ALICE, "weather"),
+            1,
+        )
+
+    async def test_admin_required_for_remaining_privileged_operations(self):
+        service, provisioner = make_service()
+
+        operations = [
             lambda: service.transfer(ALICE, "weather", "@bob:example.org"),
             lambda: service.audit_entries(ALICE),
         ]
@@ -196,7 +283,7 @@ class ProjectServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(
             any(
-                call[0] in ("create", "delete", "transfer", "audit_entries")
+                call[0] in ("transfer", "audit_entries")
                 for call in provisioner.calls
             )
         )

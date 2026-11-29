@@ -30,7 +30,9 @@ MatrixMetaBot 是一个为 Matrix 实例准备的 ErisPulse 元机器人模块�
 - 待领取 Token 使用 Fernet 加密存储，领取成功后删除
 - 支持 Token 轮换、吊销、项目转移和账号停用
 - 可选让新 Bot 退出实例自动加入的房间
-- 项目所有者只能管理自己的项目；管理员可查看全部
+- 用户私聊邀请元机器人并被接受后，即可创建自己的 Bot
+- 项目所有者只能管理自己的项目；管理员可查看和管理全部
+- 删除自己的项目确认一次；框架主人删除他人的项目确认两次
 - 审计记录不包含 Token、密码或领取码
 
 ## 安全模型
@@ -56,7 +58,10 @@ MatrixMetaBot 是一个为 Matrix 实例准备的 ErisPulse 元机器人模块�
 - 通过元机器人创建的机器人账户永远不会被自动设置为管理员。
 - MAS 项目 Token 的 scope 不包含 `urn:mas:admin` 或 `urn:synapse:admin:*`。
 - 控制房间使用 `history_visibility: invited`，保证所有者加入后能看到邀请后发送的领取链接。
-- 所有创建、修改、删除项目 Bot 的命令只在私聊中执行：执行前查询房间成员，当前成员必须恰好是元机器人和发送者（join/invite），否则拒绝。
+- 所有创建、修改、删除项目 Bot 的命令只在私聊中执行：执行前查询房间成员，当前成员必须恰好是元机器人和发送者，且双方都已真正加入（`join`），没有第三方已加入或待加入（`invite` / `knock`），否则拒绝。
+- 创建权限通过私聊邀请下放：用户创建私聊并邀请元机器人，元机器人接受邀请（加入房间）后，该私聊的创建者获得创建自己项目 Bot 的权限。由元机器人主动创建并邀请用户的私聊（例如领取链接控制房间）不授予创建权限。
+- 非框架主人只能修改、删除自己拥有的项目；框架主人可以管理任意项目，但只有框架主人可以转移项目归属。
+- 删除确认：删除自己的项目只需确认一次；框架主人删除不属于自己的项目需要连续确认两次，任一次拒绝或超时都会取消。
 - 创建成功后，新 Bot 使用临时凭证邀请创建者进入私聊并发送祝贺语，发送完成后立即注销临时会话；项目 Token 不参与问候，仍通过一次性领取页交付。
 - 创建时可选择让新 Bot 在发送祝贺前退出配置的实例自动加入房间；默认保留这些房间。
 - `delete` 只停用账号，不清除历史消息；`transfer` 会吊销当前 Token。
@@ -92,12 +97,15 @@ pip install -e .
 homeserver = "https://matrix.example.org"
 access_token = "META_BOT_ACCESS_TOKEN"
 user_id = "@metabot:example.org"
+auto_accept_invites = true
 enabled = true
 ```
 
 `MatrixMetaBot.admin_account = "meta"` 会使用这个账户。
 
 > 元机器人必须有权限创建房间、发送私聊。  
+> `auto_accept_invites` 必须保持为 `true`（默认值）；否则元机器人不会接受私聊邀请，用户无法获得创建权限。
+>
 > Synapse 后端还要求它在该 homeserver 上是 **Synapse 管理员**。
 
 ## 二、配置框架主人
@@ -107,8 +115,9 @@ enabled = true
 users = ["@admin:example.org"]
 ```
 
-- `create` / `delete` / `transfer` / `audit` 仅框架主人可用
-- 项目所有者可以 `list` / `info` / `issue` / `revoke` / `rename` / `avatar` 自己的项目
+- 任何用户私聊邀请元机器人并被接受后，都可以 `create` 自己的项目
+- 项目所有者可以 `list` / `info` / `issue` / `revoke` / `rename` / `avatar` / `delete` 自己的项目
+- 只有框架主人可以 `transfer` 任意项目、`audit` 全部记录，以及管理他人的项目
 - 框架主人和 Synapse / MAS 管理员是两套权限，互不替代
 
 ## 三、选择后端
@@ -322,10 +331,12 @@ auto_join_rooms = ["!announcements:example.org", "#support:example.org"]
 ## 八、命令
 
 > `create` / `issue` / `revoke` / `rename` / `avatar` / `transfer` / `delete` 只在私聊中执行；在群聊中会直接拒绝。`list` / `info` / `audit` 不受此限制。
+>
+> 私聊必须是双方都已加入、且没有第三方待加入的二人房间。创建权限只授予私聊的发起者（房间创建者）；元机器人主动创建的私聊不授予创建权限。
 
 | 命令 | 权限 | 说明 |
 |---|---|---|
-| `/metabot create <项目> [显示名] [--owner MXID] [--avatar MXC\|URL] [--leave-auto-join-rooms]` | 框架主人 | 创建项目 Bot、新 Bot 私聊祝贺并发送领取链接 |
+| `/metabot create <项目> [显示名] [--owner MXID] [--avatar MXC\|URL] [--leave-auto-join-rooms]` | 私聊邀请已接受的用户；`--owner` 仅框架主人 | 创建项目 Bot、新 Bot 私聊祝贺并发送领取链接 |
 | `/metabot list` | 所有人（非管理员只看自己的） | 项目列表 |
 | `/metabot info <项目>` | 管理员 / 所有者 | 项目状态 |
 | `/metabot issue <项目>` | 管理员 / 所有者 | 轮换 Token，旧 Token 立即失效 |
@@ -333,14 +344,22 @@ auto_join_rooms = ["!announcements:example.org", "#support:example.org"]
 | `/metabot rename <项目> <显示名>` | 管理员 / 所有者 | 修改昵称 |
 | `/metabot avatar <项目> <MXC\|URL>` | 管理员 / 所有者 | 修改头像；非管理员只接受 `mxc://` |
 | `/metabot transfer <项目> <MXID>` | 框架主人 | 转移归属，并吊销当前 Token |
-| `/metabot delete <项目>` | 框架主人 | 停用账号并删除项目记录 |
+| `/metabot delete <项目>` | 管理员 / 所有者 | 停用账号并删除项目记录；删除自己的项目确认一次，框架主人删除他人项目确认两次 |
 | `/metabot audit [条数]` | 框架主人 | 最近审计记录 |
 
 别名：`mb`。
 
+### 通过私聊邀请获得创建权限
+
+1. 在 Matrix 客户端新建私聊，邀请元机器人。
+2. 等待元机器人接受邀请并加入房间（`auto_accept_invites = true` 时自动完成）。
+3. 在这个私聊中执行 `/metabot create <项目>`。
+
+只有该私聊的创建者会获得创建权限；元机器人主动创建的私聊（例如领取链接控制房间）不会授予创建权限。创建出的项目归创建者所有，非框架主人只能修改、删除自己的项目。
+
 ## 九、领取流程
 
-1. 管理员执行 `create` 或 `issue`
+1. 项目所有者（或管理员）执行 `create` 或 `issue`
 2. 模块签发 Token，并写入加密 Claim
 3. 领取链接私聊发送给项目所有者
 4. 所有者打开链接，点击「领取 Token」
@@ -414,7 +433,7 @@ Token 只显示一次。如果页面关闭或响应丢失，请重新执行 `/me
 | `ProjectService.py` | owner/admin 授权后的项目接口；create 交给 CreateProjectFlow |
 | `ClaimRepository.py` | Project/Claim 持久化、key 布局与原子领域操作 |
 | `DirectRoom.py` | 私聊房间策略、邀请与发送；adapter/raw token 两个 gateway |
-| `security.py` | PrivateChatGuard：成员读取、join/invite 判断与 fail-closed |
+| `security.py` | PrivateChatGuard：joined/pending 成员判断、Invite Grant 与 fail-closed |
 | `ProvisioningPolicy.py` | 配置的类型化视图：默认值、范围收敛与后端签名 |
 | `AuditLog.py` | 追加写审计日志；每条记录独立 key，避免并发覆盖 |
 | `ClaimVault.py` | 领取码与待领取 Token 加密 |
@@ -437,6 +456,8 @@ python3 -m compileall -q MatrixMetaBot
 - 领取页静态资源分离、可访问性契约与安全响应头
 - 领取链接私聊/控制房间回退
 - 创建/修改/删除命令的私聊边界与 PrivateChatGuard
+- 私聊邀请授权：只承认 join 成员、拒绝待加入第三方，且房间创建者必须是发送者
+- 非框架主人创建/删除自己的项目；框架主人删除他人项目需两次确认
 - CreateProjectFlow 的创建、祝贺、自动加入房间与投递顺序
 - DirectRoom 共享房间策略与两个 gateway
 - Runtime 的策略快照、缓存刷新与协作者装配
@@ -465,6 +486,8 @@ pip install -e ".[dev]"
 - 不支持在一个项目中创建多个 Bot
 - 不支持用 Matrix 房间级权限缩小 Token 范围
 - 不支持应用服务（appservice）模式
+- 创建权限依赖 MatrixAdapter 的 `auto_accept_invites = true`（默认）；关闭后用户无法通过邀请元机器人获得创建权限
+- 创建权限只属于私聊邀请者；元机器人主动创建的控制房间不授予创建权限
 - Synapse 与 MAS 项目记录不自动迁移；切换后端前请先清理或重新创建
 - MAS personal session 由模块的 admin client 拥有；不要随意删除/轮换该 client
 

@@ -1,4 +1,4 @@
-"""授权后的项目接口：命令层只依赖这里的 owner/admin 决策。"""
+"""授权后的项目接口：命令层只依赖这里的 owner/admin 与邀请授权决策。"""
 
 from __future__ import annotations
 
@@ -15,10 +15,11 @@ from .Provisioner import Provisioner
 
 
 class ProjectService:
-    """把项目生命周期包在 owner/admin 授权之后。
+    """把项目生命周期包在 owner/admin 与创建邀请授权之后。
 
     命令层不再自行判断“这个用户能不能管理这个项目”；所有读写入口都在这里
-    统一返回 ``project_not_found``，避免泄露项目是否存在。
+    统一返回 ``project_not_found``，避免泄露项目是否存在。创建权限由一次已接受
+    的私聊邀请授予；非框架主人只能把自己创建的项目归到自己名下。
     """
 
     def __init__(
@@ -38,6 +39,13 @@ class ProjectService:
         if not requester.is_admin:
             raise ProvisionError("admin required", code="admin_required")
 
+    @staticmethod
+    def delete_confirmations(requester: Requester, record: ProjectRecord) -> int:
+        """删除自己的项目确认一次；框架主人删除他人项目确认两次。"""
+        if requester.is_admin and requester.user_id != record.creator:
+            return 2
+        return 1
+
     async def _require_project(
         self,
         requester: Requester,
@@ -56,7 +64,17 @@ class ProjectService:
         request: CreateProjectRequest,
         target: ClaimTarget,
     ) -> CreateProjectResult:
-        self._require_admin(requester)
+        if not requester.is_admin:
+            if not requester.invite_granted:
+                raise ProvisionError(
+                    "creating a project requires an accepted private invite",
+                    code="invite_required",
+                )
+            if request.creator != requester.user_id:
+                raise ProvisionError(
+                    "only the framework master may create for another owner",
+                    code="owner_flag_admin_only",
+                )
         if self._create_flow is None:
             raise ProvisionError(
                 "create flow is not configured",
@@ -86,8 +104,7 @@ class ProjectService:
         return await self._provisioner.revoke(record.project, requester.user_id)
 
     async def delete(self, requester: Requester, project: str) -> ProjectRecord:
-        self._require_admin(requester)
-        record = await self._require_project(requester, project, manage=False)
+        record = await self._require_project(requester, project)
         return await self._provisioner.delete(record.project, requester.user_id)
 
     async def rename(
