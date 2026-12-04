@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Callable, Optional
 
-from .Backends import select_backend
+from .Backends import MasBackend, select_backend
 from .ClaimDelivery import ClaimDelivery
 from .ClaimVault import TokenVault
 from .ClaimWeb import ClaimWeb
@@ -45,6 +45,7 @@ class Runtime:
         self._vault_key: Optional[str] = None
         self._http: Optional[MatrixHTTP] = None
         self._http_homeserver = ""
+        self._mas_client_lock = asyncio.Lock()
 
         self.provisioner: Optional[Provisioner] = None
         self.projects: Optional[ProjectService] = None
@@ -199,12 +200,40 @@ class Runtime:
             account_name,
             policy,
             self.get_http(),
+            logger=self.logger,
+            vault_getter=self.get_vault,
         )
         await backend.prepare()
         self._backend = backend
         self._backend_sig = signature
         self._backend_adapter = adapter
         return backend
+
+    async def mas_client_status(self, *, register: bool = False) -> dict[str, Any]:
+        """读取 MAS OAuth 客户端状态；register=True 时允许动态注册。"""
+        policy = self.policy
+        if policy.backend == "synapse" or not policy.mas_configured:
+            return {
+                "mode": "none",
+                "client_id": "",
+                "registered": False,
+                "base_url": policy.mas.base_url,
+                "client_uri": policy.mas.client_uri or policy.public_base_url,
+                "admin_scope": policy.mas.admin_scope or "urn:mas:admin",
+            }
+        backend = self._backend
+        if not isinstance(backend, MasBackend):
+            backend = MasBackend(
+                self.sdk,
+                None,
+                "",
+                policy,
+                self._http,
+                logger=self.logger,
+                vault_getter=self.get_vault,
+            )
+        async with self._mas_client_lock:
+            return await backend.mas_client_status(register=register)
 
     def get_vault(self) -> TokenVault:
         key = self.policy.secret_key

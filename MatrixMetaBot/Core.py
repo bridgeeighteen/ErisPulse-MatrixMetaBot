@@ -93,6 +93,8 @@ class Main(BaseModule):
         self._runtime.start()
         self._register_commands()
         self._register_routes()
+        self._register_dashboard_view()
+        self.spawn(self._prepare_mas_client())
         self.spawn(self._runtime.cleanup_loop())
         policy = self._runtime.policy
         self.logger.info(
@@ -102,6 +104,16 @@ class Main(BaseModule):
         )
         if policy.backend == "auto" and not policy.mas_configured:
             self.logger.info("MAS 未配置，auto 将使用 Synapse 后端")
+        if (
+            policy.backend != "synapse"
+            and policy.mas_configured
+            and policy.mas.dynamic_client
+            and not policy.mas_static_client
+        ):
+            self.logger.info(
+                "MAS 动态 OAuth 客户端已启用；首次注册后需把 client_id "
+                "加入 policy.data.admin_clients"
+            )
         if not policy.public_base_url:
             self.logger.warning(
                 "MatrixMetaBot.public_base_url 未配置；将尝试使用 Router base_url，"
@@ -122,7 +134,29 @@ class Main(BaseModule):
         except Exception:
             pass
 
+    async def _prepare_mas_client(self) -> None:
+        """启动时确保 MAS 动态客户端已注册，并把非敏感 client_id 打到终端。"""
+        try:
+            info = await self._runtime_required.mas_client_status(register=True)
+        except Exception as exc:
+            self.logger.warning("准备 MAS OAuth 客户端失败: %s", exc)
+            return
+        mode = str(info.get("mode") or "none")
+        client_id = str(info.get("client_id") or "")
+        if mode == "dynamic":
+            if client_id:
+                self.logger.info(
+                    "MAS 动态 OAuth 客户端 client_id=%s；"
+                    "请将该 ID 加入 MAS 配置文件的 policy.data.admin_clients 变量",
+                    client_id,
+                )
+            else:
+                self.logger.warning("MAS 动态 OAuth 客户端尚未注册")
+        elif mode == "static" and client_id:
+            self.logger.info("MAS 静态 OAuth 客户端 client_id=%s", client_id)
+
     async def on_unload(self, event: dict):
+        self._unregister_dashboard_view()
         if self._runtime is not None:
             await self._runtime.close()
         self.logger.info("MatrixMetaBot 已卸载")
@@ -130,6 +164,10 @@ class Main(BaseModule):
     def on_config_update(self, old_config, new_config):
         if self._runtime is not None:
             self._runtime.refresh()
+            try:
+                self.spawn(self._prepare_mas_client())
+            except Exception:
+                pass
         self.logger.info("MatrixMetaBot 配置已更新，后端/加密缓存已重置")
 
     # ------------------------------------------------------------ 依赖装配
@@ -566,12 +604,42 @@ class Main(BaseModule):
         return True
 
     # ------------------------------------------------------------ HTTP 路由
+    async def _api_mas_client(self, request):
+        query = getattr(request, "query_params", None)
+        if query is None:
+            query = getattr(request, "query", None) or {}
+        register = str(query.get("register", "")).lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+        try:
+            info = await self._runtime_required.mas_client_status(register=register)
+        except Exception as exc:
+            self.logger.warning("读取 MAS OAuth 客户端状态失败: %s", exc)
+            return {"error": str(exc)[:300]}, 500
+        info["ok"] = True
+        return info
+
     def _register_routes(self) -> None:
+        module = self._namespace()
+        try:
+            self.sdk.router.register_http_route(
+                module_name=module,
+                path="/api/mas-client",
+                handler=self._api_mas_client,
+                methods=["GET"],
+                rate_limit="30/minute",
+                summary="MatrixMetaBot MAS OAuth client status",
+                tags=["MatrixMetaBot"],
+            )
+        except Exception as exc:
+            self.logger.warning(f"注册 MAS 客户端状态路由失败: {exc}")
         web = self._runtime_required.web
         if web is None:
-            self.logger.warning("领取页未初始化，跳过路由注册")
+            self.logger.warning("领取页未初始化，跳过领取路由注册")
             return
-        module = self._namespace()
         try:
             self.sdk.router.register_http_route(
                 module_name=module,
@@ -608,6 +676,100 @@ class Main(BaseModule):
             )
         except Exception as exc:
             self.logger.warning(f"注册领取路由失败: {exc}")
+
+    # ------------------------------------------------------------ Dashboard
+    def _register_dashboard_view(self) -> None:
+        try:
+            dashboard = getattr(self.sdk, "Dashboard", None)
+        except Exception:
+            dashboard = None
+        if not dashboard:
+            return
+        module = self._namespace()
+        html_content = """
+<h1 class="page-title">MatrixMetaBot</h1>
+<p style="color:var(--tx-s);margin-bottom:16px">MAS OAuth 客户端注册状态</p>
+<div class="card">
+  <div class="card-header">OAuth 客户端</div>
+  <div class="card-body">
+    <p>模式：<strong id="mmb-mas-mode">加载中…</strong></p>
+    <p>client_id：<code id="mmb-mas-client-id">—</code></p>
+    <p id="mmb-mas-hint" style="color:var(--tx-s);margin-top:8px"></p>
+    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+      <button class="btn btn-secondary" onclick="refreshMatrixMetaBotMasClient(false)">刷新</button>
+      <button class="btn btn-primary" onclick="refreshMatrixMetaBotMasClient(true)">注册 / 重试</button>
+      <button class="btn btn-secondary" onclick="copyMatrixMetaBotClientId()">复制 client_id</button>
+    </div>
+  </div>
+</div>
+"""
+        js_content = """
+async function loadMatrixMetaBotView() {
+  await refreshMatrixMetaBotMasClient(true);
+}
+async function refreshMatrixMetaBotMasClient(register) {
+  const modeEl = document.getElementById('mmb-mas-mode');
+  const idEl = document.getElementById('mmb-mas-client-id');
+  const hintEl = document.getElementById('mmb-mas-hint');
+  if (!modeEl || !idEl || !hintEl) return;
+  modeEl.textContent = register ? '注册中…' : '加载中…';
+  hintEl.textContent = '';
+  try {
+    const url = '/__MODULE__/api/mas-client' + (register ? '?register=1' : '');
+    const resp = await fetch(url, {
+      headers: {'Authorization': 'Bearer ' + (localStorage.getItem('__ep_tk__') || '')}
+    });
+    const data = await resp.json();
+    if (!resp.ok || data.error) {
+      modeEl.textContent = '读取失败';
+      hintEl.textContent = data.error || ('HTTP ' + resp.status);
+      return;
+    }
+    const labels = {dynamic: '动态注册', static: '静态配置', none: '未启用'};
+    modeEl.textContent = (labels[data.mode] || data.mode || '未知') +
+      (data.registered ? '（已注册）' : '（未注册）');
+    idEl.textContent = data.client_id || '—';
+    if (data.mode === 'dynamic' && data.client_id) {
+      hintEl.textContent = '请把该 client_id 加入 MAS 配置文件的 policy.data.admin_clients，然后重载 MAS。';
+    } else if (data.mode === 'none') {
+      hintEl.textContent = '当前没有可用的 MAS OAuth 客户端配置。';
+    }
+  } catch (e) {
+    modeEl.textContent = '读取失败';
+    hintEl.textContent = String(e);
+  }
+}
+function copyMatrixMetaBotClientId() {
+  const idEl = document.getElementById('mmb-mas-client-id');
+  if (!idEl || !idEl.textContent || idEl.textContent === '—') return;
+  navigator.clipboard.writeText(idEl.textContent);
+}
+""".replace("__MODULE__", module)
+        try:
+            dashboard.register_view(
+                id=MODULE_NAME,
+                title="MatrixMetaBot",
+                title_en="MatrixMetaBot",
+                icon_svg=(
+                    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+                    'stroke-width="2"><rect x="3" y="11" width="18" height="10" '
+                    'rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'
+                ),
+                html_content=html_content,
+                js_content=js_content,
+                loader="loadMatrixMetaBotView",
+                group="group_tools",
+            )
+        except Exception as exc:
+            self.logger.warning(f"注册 Dashboard 视窗失败: {exc}")
+
+    def _unregister_dashboard_view(self) -> None:
+        try:
+            dashboard = getattr(self.sdk, "Dashboard", None)
+            if dashboard:
+                dashboard.unregister_view(MODULE_NAME)
+        except Exception as exc:
+            self.logger.warning(f"注销 Dashboard 视窗失败: {exc}")
 
     # ------------------------------------------------------------ 清理 / 格式化
     @staticmethod

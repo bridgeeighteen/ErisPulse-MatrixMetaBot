@@ -84,18 +84,18 @@ class MasConfig(BaseConfig):
     client_id: str = field(
         default="",
         metadata={
-            "description": "MAS Admin API OAuth 客户端 ID（需加入 policy.data.admin_clients）",
+            "description": "静态 MAS Admin API OAuth 客户端 ID（需加入 policy.data.admin_clients）",
             "env": "MATRIXMETABOT_MAS_CLIENT_ID",
-            "ui": {"widget": "text", "group": "connection", "order": 2},
+            "ui": {"widget": "text", "group": "connection", "order": 4},
         },
     )
     client_secret: str = field(
         default="",
         metadata={
-            "description": "MAS Admin API OAuth 客户端密钥",
+            "description": "静态 MAS Admin API OAuth 客户端密钥",
             "secret": True,
             "env": "MATRIXMETABOT_MAS_CLIENT_SECRET",
-            "ui": {"widget": "password", "group": "connection", "order": 3},
+            "ui": {"widget": "password", "group": "connection", "order": 5},
         },
     )
     client_auth_method: str = field(
@@ -105,7 +105,7 @@ class MasConfig(BaseConfig):
             "ui": {
                 "widget": "select",
                 "group": "connection",
-                "order": 4,
+                "order": 6,
                 "options": [
                     {"label": "client_secret_basic", "value": "basic"},
                     {"label": "client_secret_post", "value": "post"},
@@ -137,7 +137,7 @@ class MasConfig(BaseConfig):
     skip_homeserver_check: bool = field(
         default=False,
         metadata={
-            "description": "创建 MAS 用户时跳过 homeserver 用户名检查（不推荐）",
+            "description": "创建 MAS 用户时跳过家服务器用户名检查（不推荐）",
             "ui": {"widget": "switch", "group": "advanced", "order": 4},
         },
     )
@@ -146,6 +146,29 @@ class MasConfig(BaseConfig):
         metadata={
             "description": "MAS Admin API 请求超时（秒）",
             "ui": {"widget": "number", "group": "advanced", "order": 5, "min": 1, "max": 120},
+        },
+    )
+    dynamic_client: bool = field(
+        default=True,
+        metadata={
+            "description": (
+                "默认通过 MAS 动态客户端注册（RFC 7591）自动创建 OAuth 客户端；"
+                "生成的 client_id 需加入 policy.data.admin_clients。"
+                "配置完整静态凭据时优先使用静态客户端"
+            ),
+            "env": "MATRIXMETABOT_MAS_DYNAMIC_CLIENT",
+            "ui": {"widget": "switch", "group": "connection", "order": 2},
+        },
+    )
+    client_uri: str = field(
+        default="",
+        metadata={
+            "description": (
+                "动态注册时提交的 client_uri；留空则使用 public_base_url，"
+                "再回退到 MAS base_url"
+            ),
+            "env": "MATRIXMETABOT_MAS_CLIENT_URI",
+            "ui": {"widget": "text", "group": "connection", "order": 3},
         },
     )
 
@@ -167,7 +190,7 @@ class MatrixMetaBotConfig(BaseConfig):
     backend: str = field(
         default="auto",
         metadata={
-            "description": "provisioning 后端：auto / synapse / mas",
+            "description": "后端家服务器管理接口",
             "ui": {
                 "widget": "select",
                 "group": "basic",
@@ -183,7 +206,7 @@ class MatrixMetaBotConfig(BaseConfig):
     admin_account: str = field(
         default="",
         metadata={
-            "description": "MatrixAdapter 管理员账户名；为空时仅允许单启用账户",
+            "description": "Matrix 适配器元机器人账户名；为空时仅允许单启用账户",
             "ui": {"widget": "text", "group": "basic", "order": 2},
         },
     )
@@ -272,7 +295,7 @@ class MatrixMetaBotConfig(BaseConfig):
     allow_remote_owners: bool = field(
         default=False,
         metadata={
-            "description": "允许把项目归属给远程 homeserver 用户",
+            "description": "允许把项目归属给远程家服务器用户",
             "ui": {"widget": "switch", "group": "provisioning", "order": 4},
         },
     )
@@ -326,6 +349,10 @@ def value(cfg: Any, name: str, default: Any = None) -> Any:
     return getattr(cfg, name, default)
 
 
+def _env_bool(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def mas_config(cfg: Any) -> MasConfig:
     """返回规范化的 MasConfig（兼容 dict 配置快照与环境变量兜底）。"""
     raw = value(cfg, "mas", None)
@@ -342,16 +369,31 @@ def mas_config(cfg: Any) -> MasConfig:
         result.client_id = os.environ.get("MATRIXMETABOT_MAS_CLIENT_ID", "")
     if not result.client_secret:
         result.client_secret = os.environ.get("MATRIXMETABOT_MAS_CLIENT_SECRET", "")
+    if not result.dynamic_client:
+        result.dynamic_client = _env_bool("MATRIXMETABOT_MAS_DYNAMIC_CLIENT")
+    if not result.client_uri:
+        result.client_uri = os.environ.get("MATRIXMETABOT_MAS_CLIENT_URI", "")
     return result
 
 
+def mas_has_static_client(mas: MasConfig) -> bool:
+    """静态 client_id/client_secret 是否齐全；动态模式下它们优先于动态注册。"""
+    return bool(mas.client_id and mas.client_secret)
+
+
 def mas_is_configured(mas: MasConfig) -> bool:
-    return bool(mas.base_url and mas.client_id and mas.client_secret)
+    if not mas.base_url:
+        return False
+    return bool(mas.dynamic_client or mas_has_static_client(mas))
 
 
 def mas_is_partial(mas: MasConfig) -> bool:
+    if mas_is_configured(mas):
+        return False
+    # dynamic_client 默认开启，不能单独视为“配置了一部分 MAS”；
+    # 只有 base_url 或静态凭据的残缺组合才值得在 auto 模式下报错。
     fields = [mas.base_url, mas.client_id, mas.client_secret]
-    return any(fields) and not all(fields)
+    return any(fields)
 
 
 def normalized_backend(cfg: Any) -> str:

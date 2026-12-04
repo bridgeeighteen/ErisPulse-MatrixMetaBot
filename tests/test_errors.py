@@ -45,6 +45,8 @@ class ErrorKeyTests(unittest.TestCase):
             "localpart_taken",
             "mas_admin_unavailable",
             "mas_auth_failed",
+            "mas_client_not_admin",
+            "mas_client_registration_failed",
             "mas_device_id_invalid",
             "mas_request_rejected",
             "mas_scope_invalid",

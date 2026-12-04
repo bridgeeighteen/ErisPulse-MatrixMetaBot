@@ -368,6 +368,16 @@ class Messages(BaseI18n):
         zh_CN="MAS Admin API 认证失败，请检查 client_id/client_secret 与 admin_clients。",
         en="MAS Admin API authentication failed. Check client_id/client_secret and admin_clients.",
     )
+    mas_client_registration_failed = key(
+        default="MAS dynamic OAuth client registration failed. Check the registration policy and client_uri.",
+        zh_CN="MAS 动态 OAuth 客户端注册失败，请检查 client_registration 策略与 client_uri。",
+        en="MAS dynamic OAuth client registration failed. Check the registration policy and client_uri.",
+    )
+    mas_client_not_admin = key(
+        default="The dynamic MAS OAuth client is not allowed to request admin scope. Add client {client_id} to policy.data.admin_clients and reload MAS.",
+        zh_CN="动态注册的 MAS OAuth 客户端无权申请管理员 scope。请把 client_id={client_id} 加入 policy.data.admin_clients 并重载 MAS。",
+        en="The dynamic MAS OAuth client is not allowed to request admin scope. Add client {client_id} to policy.data.admin_clients and reload MAS.",
+    )
     mas_request_rejected = key(
         default="MAS rejected the request. Check the scope and admin configuration.",
         zh_CN="MAS 拒绝了请求，请检查 scope 与管理员配置。",

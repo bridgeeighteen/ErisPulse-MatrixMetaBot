@@ -25,6 +25,7 @@ MatrixMetaBot 是一个为 Matrix 实例准备的 ErisPulse 元机器人模块�
 - 同时支持：
   - 原生 Synapse：Admin API + 密码登录
   - MAS：Admin API + personal session
+- MAS OAuth 客户端默认通过动态客户端注册（RFC 7591）自动创建，也支持静态配置
 - 用 Bot 自己的个人 Token 修改昵称和头像
 - 一次性 HTTPS 领取页交付 Token，Token 不进入聊天记录、不写日志
 - 待领取 Token 使用 Fernet 加密存储，领取成功后删除
@@ -38,10 +39,11 @@ MatrixMetaBot 是一个为 Matrix 实例准备的 ErisPulse 元机器人模块�
 ## 安全模型
 
 - **管理员 Token 不经过模块代码**：
-  - Synapse 后端通过 MatrixAdapter 的账户 Token 调 Admin API
+  - Synapse 后端通过 Matrix 适配器的账户 Token 调 Admin API
   - MAS 后端使用独立的 OAuth client credentials，只申请 `urn:mas:admin`
+  - 动态注册的 MAS 客户端密钥使用 Claim 加密密钥加密后写入 ErisPulse 存储；终端日志和仪表板只展示非敏感的 `client_id`
 - **项目 Token 不进入聊天**：只发送一次性领取链接。
-- 领取链接是 bearer capability：谁先打开并点击领取，谁就拿到 Token；不要转发。
+- 谁先打开领取链接并点击领取，谁就拿到 Token；不要转发。
 - 领取码：
   - 256-bit 随机数
   - 只存 SHA-256 hash
@@ -129,9 +131,11 @@ backend = "auto"   # auto | synapse | mas
 
 `auto` 规则：
 
-- `[MatrixMetaBot.mas]` 的 `base_url`、`client_id`、`client_secret` 全部填写 → MAS
-- 全部为空 → Synapse
-- 只填写一部分 → 启动/首次使用时明确报配置错误
+- `[MatrixMetaBot.mas]` 填写了 `base_url` → MAS
+  - 默认使用动态客户端注册（`dynamic_client = true`）
+  - 同时配置完整的 `client_id` 与 `client_secret` 时优先使用静态客户端
+- 没有填写 `base_url` → Synapse
+- `dynamic_client = false` 且静态凭据只填写了一部分 → 启动/首次使用时明确报配置错误
 
 ## 四、Synapse 后端
 
@@ -181,23 +185,34 @@ http:
         - address: "[::]:8080"
 ```
 
-### 2. 创建专用 OAuth 客户端
+### 2. OAuth 客户端（默认动态注册）
+
+MAS 后端需要一个能申请 `urn:mas:admin` 的 OAuth 客户端。模块默认使用动态客户端注册（RFC 7591）：
+
+1. 启动时向 MAS `POST /oauth2/registration` 注册一个 `client_credentials` 客户端。
+2. 把生成的 `client_id` 打印到终端日志，并显示在内置 Dashboard 视窗中（可直接复制）。
+3. 把该 `client_id` 加入 MAS 的 `policy.data.admin_clients`，然后重载 MAS。
+4. 注册凭据加密保存在 ErisPulse storage 中，之后启动直接复用。
+
+需要 MAS 允许动态注册，例如：
 
 ```yaml
-clients:
-  - client_id: "<client-id>"
-    client_auth_method: client_secret_basic
-    client_secret: "<client-secret>"
-
 policy:
   data:
+    client_registration:
+      allow_insecure_uris: false   # 本地 http 调试时才需要放宽
+      allow_missing_client_uri: false
     admin_clients:
-      - "<client-id>"
+      - "<动态注册生成的 client_id>"
 ```
 
-这个客户端是**高权限凭据**，可以创建/停用任意用户、签发任意用户 personal session。请只放在密钥管理或环境变量中，不要提交到仓库。
+`client_uri` 默认使用 `public_base_url`，可留空回退到 MAS `base_url`。Dashboard 视窗还提供“注册 / 重试”按钮，权限不足或网络失败后可直接重试。Dashboard 视窗需要安装 ErisPulse-Dashboard；未安装时只显示终端日志，不影响模块运行。
+
+> 这个客户端是**高权限凭据**，可以创建/停用任意用户、签发任意用户 personal session。动态注册的 `client_secret` 只保存在加密 storage 中，不会显示在终端或 Dashboard。
 
 ### 3. 配置模块
+
+默认动态注册，只需要 `base_url`：
 
 ```toml
 [MatrixMetaBot]
@@ -207,15 +222,25 @@ public_base_url = "https://bot.example.com"
 
 [MatrixMetaBot.mas]
 base_url = "https://mas.example.com"
-client_id = "<client-id>"
-client_secret = "<client-secret>"
+# dynamic_client = true         # 默认值
+# client_uri = "https://bot.example.com"  # 留空时使用 public_base_url
 scope_template = "urn:matrix:client:api:* urn:matrix:client:device:{device_id}"
 scope_template_legacy = "urn:matrix:org.matrix.msc2967.client:api:* urn:matrix:org.matrix.msc2967.client:device:{device_id}"
 skip_homeserver_check = false
 request_timeout = 15
 ```
 
-推荐用环境变量注入密钥：
+如需使用固定的静态客户端，填入完整凭据即可（静态客户端优先于动态注册；清空静态凭据即可恢复动态注册）：
+
+```toml
+[MatrixMetaBot.mas]
+base_url = "https://mas.example.com"
+dynamic_client = false
+client_id = "<client-id>"
+client_secret = "<client-secret>"
+```
+
+推荐用环境变量注入静态密钥：
 
 ```bash
 export MATRIXMETABOT_MAS_CLIENT_SECRET="..."
@@ -301,8 +326,10 @@ reserved_localparts = ["bot", "admin", "admin_bot", "administrator", "administra
 
 [MatrixMetaBot.mas]
 base_url = "https://mas.example.com"
-client_id = "<client-id>"
-client_secret = "<client-secret>"
+client_id = ""                     # 静态客户端可选；填写完整时优先使用
+client_secret = ""
+dynamic_client = true              # 默认值：缺少静态凭据时自动注册 OAuth 客户端
+client_uri = ""                    # 动态注册用；留空使用 public_base_url
 client_auth_method = "basic"       # basic | post
 admin_scope = "urn:mas:admin"
 scope_template = "urn:matrix:client:api:* urn:matrix:client:device:{device_id}"
@@ -378,7 +405,8 @@ Token 只显示一次。如果页面关闭或响应丢失，请重新执行 `/me
   - 优先读 `MATRIXMETABOT_SECRET_KEY`
   - 否则生成 `data/MatrixMetaBot/claim.key`（权限 0600）
 - 请备份 `claim.key` 或固定 `secret_key`；丢失后待领取 Claim 无法解密，需要重新 `issue`
-- MAS `client_secret` 与 Claim 加密密钥请分开保存
+- 静态 MAS `client_secret` 与 Claim 加密密钥请分开保存
+- 动态注册的 MAS 客户端密钥用 Claim 加密密钥加密后写入 storage；Claim 密钥变化后模块会重新注册，需要把新 `client_id` 加入 `admin_clients`
 - 多实例部署需共享 ErisPulse storage，并使用相同的 `secret_key`；Claim 消费在存储事务中完成
 
 ## 十一、故障排查
@@ -393,7 +421,15 @@ Token 只显示一次。如果页面关闭或响应丢失，请重新执行 `/me
 - MAS listener 没有加入 `adminapi`
 - `client_id` 不在 `policy.data.admin_clients`
 - `client_secret` 错误
+- 动态模式下刚注册的 `client_id` 还没有加入 `policy.data.admin_clients`（启动日志和 Dashboard 视窗会显示该 ID）
 - 网络无法访问 `mas.base_url`
+
+### `MAS 动态 OAuth 客户端注册失败`
+
+- MAS 没有开启 OAuth 资源，或 `/oauth2/registration` 不可访问
+- MAS 的 `policy.data.client_registration` 拒绝了 `client_uri`（默认要求 HTTPS）
+- `client_uri`、`public_base_url` 与 MAS `base_url` 都不是可用的 HTTPS 地址
+- 本地 `http://localhost` 调试需要 MAS 打开 `allow_insecure_uris`
 
 ### `Invalid scope`
 

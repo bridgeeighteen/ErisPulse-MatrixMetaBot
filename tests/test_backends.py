@@ -71,11 +71,41 @@ class BackendFactoryTests(unittest.TestCase):
         )
         self.assertIsInstance(backend, MasBackend)
 
-    def test_partial_mas_is_config_error(self):
+    def test_auto_uses_mas_with_dynamic_client(self):
         cfg = MatrixMetaBotConfig(
-            mas=MasConfig(base_url="https://mas.example", client_id="id")
+            mas=MasConfig(
+                base_url="https://mas.example",
+                dynamic_client=True,
+            )
+        )
+        backend = select_backend(
+            object(), object(), "meta", ProvisioningPolicy.from_config(cfg), FakeHTTP()
+        )
+        self.assertIsInstance(backend, MasBackend)
+
+    def test_partial_mas_is_config_error_when_dynamic_is_disabled(self):
+        cfg = MatrixMetaBotConfig(
+            mas=MasConfig(
+                base_url="https://mas.example",
+                client_id="id",
+                dynamic_client=False,
+            )
         )
         self.assertTrue(mas_is_partial(cfg.mas))
+        with self.assertRaises(ConfigError):
+            select_backend(
+                object(),
+                object(),
+                "meta",
+                ProvisioningPolicy.from_config(cfg),
+                FakeHTTP(),
+            )
+
+    def test_dynamic_mas_without_base_url_is_config_error(self):
+        cfg = MatrixMetaBotConfig(
+            backend="mas",
+            mas=MasConfig(dynamic_client=True),
+        )
         with self.assertRaises(ConfigError):
             select_backend(
                 object(),

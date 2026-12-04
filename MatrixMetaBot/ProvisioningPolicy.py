@@ -24,6 +24,7 @@ from .config import (
     MIN_PROJECT_TOKEN_TTL_DAYS,
     MasConfig,
     mas_config,
+    mas_has_static_client,
     mas_is_configured,
     mas_is_partial,
     normalized_backend,
@@ -155,6 +156,10 @@ class ProvisioningPolicy:
     def mas_partial(self) -> bool:
         return mas_is_partial(self.mas)
 
+    @property
+    def mas_static_client(self) -> bool:
+        return mas_has_static_client(self.mas)
+
     def signature(self) -> tuple:
         """影响后端构造/行为的字段快照。"""
         return (
@@ -169,6 +174,9 @@ class ProvisioningPolicy:
             self.mas.scope_template_legacy,
             self.mas.skip_homeserver_check,
             self.mas.request_timeout,
+            self.mas.dynamic_client,
+            self.mas.client_uri,
+            self.public_base_url,
             self.project_token_ttl_days,
             self.profile_token_ttl_seconds,
             self.avatar_max_bytes,

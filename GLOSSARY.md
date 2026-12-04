@@ -10,6 +10,7 @@
 - **Framework Master**：ErisPulse 框架主人。可以管理任意 Project、转移 Project，并查看全部审计记录；删除不属于自己的 Project 需要两次确认。
 - **Invite Grant**：用户创建私聊并邀请元机器人，元机器人接受邀请（join）后，该私聊创建者获得的项目创建授权。只对私聊创建者有效；元机器人主动创建并邀请用户的私聊不产生 Invite Grant。
 - **Provisioning Backend**：创建/停用 Project Bot、签发/吊销 Token 的后端。当前有两种实现：Synapse Admin API 与 MAS Admin API。
+- **Dynamic MAS OAuth Client**：MAS 后端默认通过 `POST /oauth2/registration`（RFC 7591）注册的 OAuth 客户端；配置完整静态凭据时改用静态客户端。凭据加密保存在 ErisPulse storage，终端日志与 Dashboard 视窗只显示非敏感 `client_id`；MAS 仍要求管理员把该 ID 加入 `policy.data.admin_clients` 后才能申请 `urn:mas:admin`。
 - **Claim**：一次待领取的 Token 交付记录。包含加密 Token、过期时间、领取码哈希和所属 Project。
 - **Claim Code**：一次性 bearer code。只存 SHA-256 哈希；放在领取链接的 URL fragment 中，不进入服务器访问日志。
 - **Claim Link**：把 Claim Code 交给 Project Owner 的 HTTPS 链接。谁先打开并点击领取，谁就获得 Token。

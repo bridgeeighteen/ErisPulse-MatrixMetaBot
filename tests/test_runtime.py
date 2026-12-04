@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import unittest
 
-from MatrixMetaBot.config import MatrixMetaBotConfig
+from MatrixMetaBot.config import MasConfig, MatrixMetaBotConfig
 from MatrixMetaBot.Runtime import Runtime
 
 
@@ -74,12 +74,35 @@ class FakeLogger:
         self.messages.append(("warning", args))
 
 
+class FakeResponse:
+    def __init__(self, status, payload):
+        self.status = status
+        self.payload = payload
+
+    async def json(self):
+        return self.payload
+
+
+class FakeHTTPClient:
+    async def post(self, url, **kwargs):
+        if url.endswith("/oauth2/registration"):
+            return FakeResponse(
+                201,
+                {
+                    "client_id": "01DYNAMICCLIENT",
+                    "client_secret": "dynamic-secret",
+                },
+            )
+        return FakeResponse(200, {})
+
+
 class FakeSDK:
     def __init__(self):
         self.storage = FakeStorage()
         self.adapter = FakeAdapterRegistry()
         self.router = FakeRouter()
         self.logger = FakeLogger()
+        self.client = FakeHTTPClient()
 
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -156,6 +179,31 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         runtime.refresh()
         third = await runtime.get_backend()
         self.assertIsNot(first, third)
+
+    async def test_mas_client_status_registers_dynamic_client_by_default(self):
+        cfg = MatrixMetaBotConfig(
+            public_base_url="https://bot.example.org",
+            mas=MasConfig(base_url="https://mas.example.com"),
+        )
+        sdk = FakeSDK()
+        runtime = Runtime(
+            sdk=sdk,
+            logger=sdk.logger,
+            config_getter=lambda: cfg,
+            module_name="MatrixMetaBot",
+            translate=lambda key, **kwargs: key,
+        )
+        runtime.start()
+
+        info = await runtime.mas_client_status(register=True)
+
+        self.assertEqual(info["mode"], "dynamic")
+        self.assertTrue(info["registered"])
+        self.assertEqual(info["client_id"], "01DYNAMICCLIENT")
+        self.assertEqual(
+            sdk.storage.data["MatrixMetaBot:mas:oauth-client"]["client_id"],
+            "01DYNAMICCLIENT",
+        )
 
     async def test_close_marks_runtime_closed(self):
         cfg = MatrixMetaBotConfig(admin_account="meta")

@@ -23,6 +23,7 @@ from MatrixMetaBot.config import (
     MIN_CLEANUP_INTERVAL_SECONDS,
     MIN_PROFILE_TOKEN_TTL_SECONDS,
     MIN_PROJECT_TOKEN_TTL_DAYS,
+    MasConfig,
     MatrixMetaBotConfig,
 )
 from MatrixMetaBot.models import ConfigError
@@ -131,6 +132,38 @@ class PolicyNormalizationTests(unittest.TestCase):
             policy = ProvisioningPolicy.from_config(MatrixMetaBotConfig())
         self.assertTrue(policy.mas_configured)
         self.assertFalse(policy.mas_partial)
+
+    def test_dynamic_mas_client_is_enabled_by_default(self):
+        policy = ProvisioningPolicy.from_config(
+            MatrixMetaBotConfig(
+                mas=MasConfig(base_url="https://mas.example")
+            )
+        )
+        self.assertTrue(policy.mas.dynamic_client)
+        self.assertTrue(policy.mas_configured)
+        self.assertFalse(policy.mas_partial)
+        self.assertFalse(policy.mas_static_client)
+
+    def test_dynamic_mas_client_without_base_url_is_not_configured(self):
+        policy = ProvisioningPolicy.from_config(
+            MatrixMetaBotConfig(mas=MasConfig(dynamic_client=True))
+        )
+        self.assertFalse(policy.mas_configured)
+        self.assertFalse(policy.mas_partial)
+
+    def test_dynamic_mas_client_env_fallback(self):
+        with patch.dict(
+            os.environ,
+            {
+                "MATRIXMETABOT_MAS_BASE_URL": "https://mas.example",
+                "MATRIXMETABOT_MAS_DYNAMIC_CLIENT": "true",
+                "MATRIXMETABOT_MAS_CLIENT_URI": "https://bot.example.com",
+            },
+        ):
+            policy = ProvisioningPolicy.from_config(MatrixMetaBotConfig())
+        self.assertTrue(policy.mas_configured)
+        self.assertTrue(policy.mas.dynamic_client)
+        self.assertEqual(policy.mas.client_uri, "https://bot.example.com")
 
 
 class PolicySignatureTests(unittest.TestCase):
