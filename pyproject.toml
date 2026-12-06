@@ -48,7 +48,15 @@ packages = ["MatrixMetaBot"]
 version = { attr = "MatrixMetaBot.__version__" }
 
 [tool.setuptools.package-data]
-MatrixMetaBot = ["py.typed", "web/*.html", "web/*.css", "web/*.js"]
+MatrixMetaBot = ["py.typed"]
+
+# 领取页资源位于仓库根 web/，不随 Python 包一起被识别为子模块。
+[tool.setuptools.data-files]
+"share/MatrixMetaBot/web" = [
+    "web/claim.html",
+    "web/claim.css",
+    "web/claim.js",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

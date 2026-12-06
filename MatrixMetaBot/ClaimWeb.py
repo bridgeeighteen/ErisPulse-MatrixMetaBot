@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from importlib import resources
-from typing import Any, Callable, Optional
+from importlib import metadata
+import os
+from pathlib import Path
+import sysconfig
+from typing import Any, Callable, Iterator, Optional
 
 from .errors import public_message
 from .models import ClaimError, ProvisionError
@@ -54,12 +57,52 @@ _ASSET_TYPES = {
     "claim.js": "text/javascript; charset=utf-8",
 }
 
+_DISTRIBUTION_NAME = "ErisPulse-MatrixMetaBot"
+_WEB_DIR_ENV = "MATRIXMETABOT_WEB_DIR"
+
+
+def _candidate_web_dirs() -> Iterator[Path]:
+    """按优先级列出可能的 web 资源目录：源码树、wheel 数据文件。"""
+    override = os.environ.get(_WEB_DIR_ENV, "").strip()
+    if override:
+        yield Path(override)
+    # 源码 / editable 安装：MatrixMetaBot/ClaimWeb.py 的上一级再上一级是仓库根。
+    yield Path(__file__).resolve().parent.parent / "web"
+    # pip --target / 手动解包：资源可能位于包根同级的 share 下。
+    yield Path(__file__).resolve().parent.parent / "share" / "MatrixMetaBot" / "web"
+    try:
+        distribution = metadata.distribution(_DISTRIBUTION_NAME)
+    except metadata.PackageNotFoundError:
+        distribution = None
+    if distribution is not None:
+        for file in distribution.files or ():
+            relative = Path(str(file))
+            if relative.name == "claim.html" and relative.parent.name == "web":
+                yield distribution.locate_file(relative).parent
+    # data-files 安装位置：<prefix>/share/MatrixMetaBot/web。
+    data_dir = sysconfig.get_path("data")
+    if data_dir:
+        yield Path(data_dir) / "share" / "MatrixMetaBot" / "web"
+
+
+@lru_cache(maxsize=1)
+def _asset_root() -> Path:
+    """返回包含全部领取页资源的目录；找不到时明确失败。"""
+    candidates = list(_candidate_web_dirs())
+    for candidate in candidates:
+        if all((candidate / name).is_file() for name in _ASSET_TYPES):
+            return candidate
+    searched = ", ".join(str(path) for path in candidates)
+    raise FileNotFoundError(
+        f"MatrixMetaBot web assets not found (searched: {searched})"
+    )
+
 
 @lru_cache(maxsize=4)
 def _asset_bytes(name: str) -> bytes:
     if name not in _ASSET_TYPES:
         raise KeyError(name)
-    return resources.files("MatrixMetaBot").joinpath("web", name).read_bytes()
+    return (_asset_root() / name).read_bytes()
 
 
 def claim_page_html() -> str:

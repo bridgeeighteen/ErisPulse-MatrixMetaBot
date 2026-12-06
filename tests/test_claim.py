@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+import stat
+import tempfile
 import unittest
+from unittest.mock import patch
 
+from MatrixMetaBot import ClaimWeb as claim_web
 from MatrixMetaBot.ClaimVault import (
     TokenVault,
     generate_code,
@@ -36,6 +42,51 @@ class ClaimVaultTests(unittest.TestCase):
         self.assertEqual(hash_code(a), hash_code(a))
         self.assertNotEqual(hash_code(a), hash_code(b))
         self.assertNotIn(a, hash_code(a))
+
+
+class ClaimVaultAutoKeyTests(unittest.TestCase):
+    def test_missing_secret_generates_and_reuses_key_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key_path = Path(tmp) / "nested" / "claim.key"
+            with patch.dict(os.environ, {"MATRIXMETABOT_SECRET_KEY": ""}):
+                first = TokenVault(key_path=key_path)
+                encrypted = first.encrypt("secret-token")
+                generated = key_path.read_bytes()
+                second = TokenVault(key_path=key_path)
+
+            self.assertEqual(generated, key_path.read_bytes())
+            self.assertEqual(second.decrypt(encrypted), "secret-token")
+            self.assertEqual(second.key_source, str(key_path))
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
+
+    def test_explicit_secret_does_not_create_key_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key_path = Path(tmp) / "claim.key"
+            vault = TokenVault("configured-secret", key_path=key_path)
+
+            self.assertEqual(vault.key_source, "config/env")
+            self.assertFalse(key_path.exists())
+
+    def test_environment_secret_does_not_create_key_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key_path = Path(tmp) / "claim.key"
+            with patch.dict(
+                os.environ,
+                {"MATRIXMETABOT_SECRET_KEY": "environment-secret"},
+            ):
+                vault = TokenVault(key_path=key_path)
+
+            self.assertEqual(vault.key_source, "config/env")
+            self.assertFalse(key_path.exists())
+
+    def test_invalid_key_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key_path = Path(tmp) / "claim.key"
+            key_path.write_bytes(b"not-a-fernet-key")
+            with patch.dict(os.environ, {"MATRIXMETABOT_SECRET_KEY": ""}):
+                with self.assertRaises(ValueError):
+                    TokenVault(key_path=key_path)
 
 
 class ClaimPageAssetTests(unittest.TestCase):
@@ -80,6 +131,80 @@ class ClaimPageAssetTests(unittest.TestCase):
         self.assertIn('autocomplete="off"', html)
         self.assertIn('aria-busy', claim_asset("claim.js")[0].decode("utf-8"))
         self.assertIn('role="note"', html)
+
+
+class FakeDistribution:
+    def __init__(self, web_dir):
+        self.web_dir = web_dir
+        self.files = [Path("../../../share/MatrixMetaBot/web/claim.html")]
+
+    def locate_file(self, relative):
+        return self.web_dir / Path(str(relative)).name
+
+
+class ClaimAssetLocationTests(unittest.TestCase):
+    def setUp(self):
+        claim_web._asset_root.cache_clear()
+        claim_web._asset_bytes.cache_clear()
+
+    def tearDown(self):
+        claim_web._asset_root.cache_clear()
+        claim_web._asset_bytes.cache_clear()
+
+    def test_source_checkout_web_dir_is_used(self):
+        root = claim_web._asset_root()
+        self.assertTrue((root / "claim.html").is_file())
+
+    def test_web_dir_environment_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("claim.html", "claim.css", "claim.js"):
+                (root / name).write_bytes(name.encode("ascii"))
+            with patch.dict(os.environ, {claim_web._WEB_DIR_ENV: str(root)}):
+                css, _ = claim_asset("claim.css")
+
+        self.assertEqual(css, b"claim.css")
+
+    def test_installed_data_file_is_a_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            installed = Path(tmp) / "share" / "MatrixMetaBot" / "web"
+            with patch.dict(os.environ, {claim_web._WEB_DIR_ENV: ""}):
+                with patch.object(
+                    claim_web.metadata,
+                    "distribution",
+                    return_value=FakeDistribution(installed),
+                ):
+                    candidates = list(claim_web._candidate_web_dirs())
+
+        self.assertIn(installed, candidates)
+
+    def test_target_install_share_dir_is_a_candidate(self):
+        expected = (
+            Path(claim_web.__file__).resolve().parent.parent
+            / "share"
+            / "MatrixMetaBot"
+            / "web"
+        )
+        with patch.dict(os.environ, {claim_web._WEB_DIR_ENV: ""}):
+            candidates = list(claim_web._candidate_web_dirs())
+
+        self.assertIn(expected, candidates)
+
+    def test_share_prefix_is_a_fallback(self):
+        with patch.dict(os.environ, {claim_web._WEB_DIR_ENV: ""}):
+            with patch.object(
+                claim_web.metadata,
+                "distribution",
+                side_effect=claim_web.metadata.PackageNotFoundError,
+            ):
+                with patch.object(
+                    claim_web.sysconfig,
+                    "get_path",
+                    return_value="/opt/erispulse",
+                ):
+                    candidates = list(claim_web._candidate_web_dirs())
+
+        self.assertIn(Path("/opt/erispulse/share/MatrixMetaBot/web"), candidates)
 
 
 class FakeRequest:

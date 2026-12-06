@@ -74,3 +74,4 @@ desktop.ini
 .tmp/
 tmp/
 docs/adr/
+data/

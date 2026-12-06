@@ -401,7 +401,7 @@ Token 只显示一次。如果页面关闭或响应丢失，请重新执行 `/me
 
 - 项目 / Claim 数据保存在 ErisPulse storage
 - 待领取 Token 用 Fernet 加密
-- `secret_key` 为空时：
+- `secret_key` 为空时无需手动生成密钥，首次使用会自动按以下顺序初始化：
   - 优先读 `MATRIXMETABOT_SECRET_KEY`
   - 否则生成 `data/MatrixMetaBot/claim.key`（权限 0600）
 - 请备份 `claim.key` 或固定 `secret_key`；丢失后待领取 Claim 无法解密，需要重新 `issue`
@@ -441,6 +441,7 @@ Token 只显示一次。如果页面关闭或响应丢失，请重新执行 `/me
 - 设置公开的 `public_base_url`
 - 确认反向代理把 `/MatrixMetaBot/*` 转发到 ErisPulse Router
 - 生产环境必须使用 HTTPS
+- 若手动部署且没有安装数据文件，可用 `MATRIXMETABOT_WEB_DIR` 指向仓库根 `web/` 目录
 
 ### 领取后 Bot 不工作
 
@@ -478,7 +479,7 @@ Token 只显示一次。如果页面关闭或响应丢失，请重新执行 `/me
 | `Backends.py` | Synapse/MAS provisioning 后端与临时凭证 context manager |
 | `MatrixClient.py` | Matrix Client-Server API 封装 |
 | `errors.py` | 稳定错误码到用户文案的边界 |
-| `web/` | 领取页 HTML、CSS、JavaScript 源文件 |
+| `web/`（仓库根） | 领取页 HTML、CSS、JavaScript；构建时安装到 `share/MatrixMetaBot/web` |
 
 ```bash
 python3 -m unittest discover -s tests -v
